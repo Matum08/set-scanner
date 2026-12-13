@@ -88,6 +88,25 @@ def test_no_lookahead():
         assert early_a[: len(early_b)] == early_b[: len(early_a)]
 
 
+def test_verdicts():
+    base = {"xp_tick": 10.0}
+    cases = [
+        ({"signal": "buy", "trend": "up", "score": 60}, "buy"),
+        ({"signal": "buy", "trend": "down", "score": 60}, "avoid"),
+        ({"signal": "buy", "trend": "recovering", "score": 40}, "avoid"),
+        ({"signal": "near", "trend": "up", "score": 55}, "wait"),
+        ({"signal": "buy_weak", "trend": "recovering", "score": 70}, "wait"),
+        ({"signal": "hold", "trend": "up", "score": 80}, "hold"),
+        ({"signal": "hold", "trend": "down", "score": 20}, "sell"),
+        ({"signal": "warn", "trend": "sideways", "score": 40}, "prep_sell"),
+        ({"signal": "sell", "trend": "up", "score": 60}, "sell"),
+        ({"signal": "none", "trend": "down", "score": 0}, "avoid"),
+    ]
+    for s, want in cases:
+        got = core.decide({**base, **s})["verdict"]
+        assert got == want, (s, got, want)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

@@ -35,6 +35,7 @@ class Config:
     near_cross_pct: float = 0.03  # ราคาที่ต้องปิดเพื่อให้ EMA ตัด ห่างจากราคาปัจจุบันไม่เกิน 3% = "ใกล้ตัด"
     rr_target: float = 2.0        # เป้าขาย = ระยะคัท x เท่านี้ (R:R 1:2)
     min_trades_for_own_pick: int = 5  # หุ้นที่มีเทรดย้อนหลังน้อยกว่านี้ ใช้เพดานคัทที่ดีที่สุดของทั้งตลาดแทน
+    verdict_min_score: int = 50   # คำตัดสิน "ซื้อ" ต้องมีคะแนนแนวโน้มอย่างน้อยเท่านี้
 
 
 CFG = Config()
@@ -105,6 +106,16 @@ def add_indicators(df: pd.DataFrame, cfg: Config = CFG) -> pd.DataFrame:
     d["cross_up"] = above & ~above.shift(1, fill_value=True)
     d["cross_dn"] = ~above & above.shift(1, fill_value=False)
     d["buy_sig"] = d["cross_up"] & (d["vol_ratio"] >= cfg.vol_confirm)
+    # คะแนนแนวโน้มและตัวกรองแนวโน้ม คำนวณทุกวัน (ใช้ทดสอบย้อนหลังคำตัดสิน "ซื้อ")
+    m, lg = d["ema_m"], d["ema_l"]
+    d["slope50"] = m - m.shift(10)
+    macd_up = d["macd_hist"] > d["macd_hist"].shift(1)
+    up_day = c > c.shift(1)
+    d["score"] = (20 * (c > lg) + 15 * (m > lg) + 15 * (c > m) + 15 * (d["ema_f"] > d["ema_s"])
+                  + 10 * (d["slope50"] > 0) + 10 * macd_up + 10 * d["rsi"].between(50, 70)
+                  + 5 * (up_day & (d["vol_ratio"] >= 1))).astype(int)
+    d["trend_ok"] = (c > m) & (((m > lg) & (d["slope50"] > 0)) | (m <= lg))
+    d["buy_f"] = d["buy_sig"] & d["trend_ok"] & (d["score"] >= cfg.verdict_min_score)
     # จุดต่ำสุดเฉพาะที่ (pivot low) และจุดสูงสุดเฉพาะที่ (pivot high)
     k = cfg.pivot_k
     w = 2 * k + 1
@@ -187,12 +198,12 @@ class Trade:
     recovered: bool | None = None  # โดนคัทแล้วเด้งกลับเหนือราคาซื้อภายใน recover_window วันไหม
 
 
-def backtest(d: pd.DataFrame, cfg: Config = CFG, warmup: int | None = None):
+def backtest(d: pd.DataFrame, cfg: Config = CFG, warmup: int | None = None, entry_col: str = "buy_sig"):
     o = d["Open"].values
     h = d["High"].values
     l = d["Low"].values
     c = d["Close"].values
-    buy = d["buy_sig"].values
+    buy = d[entry_col].values
     xdn = d["cross_dn"].values
     n = len(d)
     if warmup is None:
@@ -376,6 +387,7 @@ def analyze(df: pd.DataFrame, cfg: Config = CFG, market_best_cap: float | None =
     # ---- backtest ----
     trades, open_pos = backtest(d, cfg)
     stats = {cap: summarize(trades[cap]) for cap in cfg.stop_caps}
+    trades_f, _ = backtest(d, cfg, entry_col="buy_f")   # เฉพาะสัญญาณที่ผ่านเงื่อนไขคำตัดสิน "ซื้อ"
     own_best = pick_best_cap(stats, cfg)
 
     # ---- ระดับราคาสำหรับวันพรุ่งนี้ (อ้างอิงราคาปิดวันนี้) ----
@@ -404,6 +416,7 @@ def analyze(df: pd.DataFrame, cfg: Config = CFG, market_best_cap: float | None =
                       for cap, v in stops.items()},
             "resistance": round(resistance, 2) if resistance else None,
             "bt": {cap_key(cap): stats[cap] for cap in cfg.stop_caps},
+            "bt_f": {cap_key(cap): summarize(trades_f[cap]) for cap in cfg.stop_caps},
             "best_cap_own": own_best is not None,
             "open_trades": {cap_key(cap): {"entry": p["entry"], "stop": p["stop"],
                                            "date": d.index[p["entry_i"]].strftime("%Y-%m-%d")}
@@ -412,7 +425,51 @@ def analyze(df: pd.DataFrame, cfg: Config = CFG, market_best_cap: float | None =
             "score_items": score_items,
     }
     finalize(summary, own_best if own_best is not None else (market_best_cap or cfg.stop_caps[0]), cfg)
-    return {"d": d, "trades": trades, "summary": summary}
+    decide(summary, cfg)
+    return {"d": d, "trades": trades, "trades_f": trades_f, "summary": summary}
+
+
+VERDICT_TH = {
+    "buy": "ซื้อ",
+    "wait": "รอซื้อ",
+    "hold": "ถือต่อ",
+    "prep_sell": "เตรียมขาย",
+    "sell": "ขาย",
+    "avoid": "ยังไม่ซื้อ",
+}
+
+
+def decide(s: dict, cfg: Config = CFG) -> dict:
+    """รวมสัญญาณ EMA + แนวโน้มใหญ่ + คะแนน ให้เหลือคำตัดสินคำเดียว พร้อมเหตุผล"""
+    sig, trend, score, xp = s["signal"], s["trend"], s["score"], s["xp_tick"]
+    trend_ok = trend in ("up", "recovering")
+    score_ok = score >= cfg.verdict_min_score
+    s["checks"] = [
+        {"label": f"EMA{cfg.ema_fast} ตัดขึ้น EMA{cfg.ema_slow} พร้อมวอลุ่มยืนยัน", "ok": sig == "buy"},
+        {"label": "แนวโน้มใหญ่เป็นขาขึ้นหรือเริ่มฟื้นตัว", "ok": trend_ok},
+        {"label": f"คะแนนแนวโน้มอย่างน้อย {cfg.verdict_min_score}", "ok": score_ok},
+    ]
+    if sig == "buy" and trend_ok and score_ok:
+        v, why = "buy", "ผ่านครบ 3 ข้อ ตามกฎคือซื้อใกล้ราคาเปิดพรุ่งนี้"
+    elif sig == "near" and trend_ok and score_ok:
+        v, why = "wait", f"แนวโน้มดีแล้ว รอให้ปิดเกิน {xp:.2f} พร้อมวอลุ่ม EMA จึงจะตัดขึ้น"
+    elif sig == "buy_weak" and trend_ok and score_ok:
+        v, why = "wait", "EMA ตัดขึ้นแล้วแต่วอลุ่มยังน้อย รอวอลุ่มยืนยันอีกวัน"
+    elif sig == "sell":
+        v, why = "sell", "EMA ตัดลงวันนี้ ถ้าถืออยู่ขายที่ราคาเปิดพรุ่งนี้"
+    elif sig in ("hold", "warn") and trend == "down":
+        v, why = "sell", "แนวโน้มใหญ่กลับเป็นขาลงแล้ว ถ้าถืออยู่ควรขาย"
+    elif sig == "warn":
+        v, why = "prep_sell", f"ถ้าปิดต่ำกว่า {xp:.2f} EMA จะตัดลง เตรียมขายถ้าถืออยู่"
+    elif sig == "hold":
+        v, why = "hold", "EMA ยังขึ้น ถ้าถืออยู่ถือต่อได้ แต่ไม่ควรไล่ซื้อ เพราะไม่ใช่จุดเข้า"
+    elif sig in ("buy", "buy_weak", "near"):
+        miss = [c["label"] for c in s["checks"][1:] if not c["ok"]]
+        v, why = "avoid", "มีสัญญาณ EMA แต่ไม่ผ่าน: " + " และ ".join(miss)
+    else:
+        v, why = "avoid", "ยังไม่มีสัญญาณซื้อ"
+    s["verdict"], s["verdict_why"] = v, why
+    return s
 
 
 def cap_key(cap: float) -> str:

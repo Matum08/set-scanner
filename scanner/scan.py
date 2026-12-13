@@ -230,10 +230,10 @@ def clean(o):
     return o
 
 
-def pool_stats(results, keep) -> dict:
+def pool_stats(results, keep, key="trades") -> dict:
     out = {}
     for cap in core.CFG.stop_caps:
-        trades = [t for sym, r in results.items() if keep(sym, r) for t in r["trades"][cap]]
+        trades = [t for sym, r in results.items() if keep(sym, r) for t in r[key][cap]]
         out[core.cap_key(cap)] = core.summarize(trades)
     return out
 
@@ -292,6 +292,9 @@ def run(out_dir: str, demo: int = 0, only: list[str] | None = None):
     # ผล backtest รวมทั้งตลาด แล้วใช้เพดานที่ดีที่สุดกับหุ้นที่มีเทรดย้อนหลังน้อย
     pool_all = pool_stats(results, lambda s, r: True)
     pool_liq = pool_stats(results, lambda s, r: r["summary"]["val20"] >= LIQUID_MIN)
+    is_liq = lambda s, r: r["summary"]["val20"] >= LIQUID_MIN  # noqa: E731
+    pool_f_all = pool_stats(results, lambda s, r: True, key="trades_f")
+    pool_f_liq = pool_stats(results, is_liq, key="trades_f")
     market_best = best_from_pool(pool_liq) or best_from_pool(pool_all) or core.CFG.stop_caps[0]
     for r in results.values():
         if not r["summary"]["best_cap_own"]:
@@ -306,7 +309,8 @@ def run(out_dir: str, demo: int = 0, only: list[str] | None = None):
         rows.append({
             "sym": code, "name": names.get(sym, ""), "date": s["date"], "stale": s["date"] != data_date,
             "close": s["close"], "chg": s["chg"], "trend": s["trend"], "score": s["score"],
-            "signal": s["signal"], "xp": s["xp_tick"], "xp_pct": s["xp_pct"],
+            "signal": s["signal"], "verdict": s["verdict"], "why": s["verdict_why"],
+            "xp": s["xp_tick"], "xp_pct": s["xp_pct"],
             "rsi": s["rsi"], "vr": s["vol_ratio"], "val20": s["val20"],
             "support": s["support"], "stop": s["stop"], "stop_pct": s["stop_pct"],
             "target": s["target"], "target_pct": s["target_pct"], "cap": s["best_cap"],
@@ -338,11 +342,13 @@ def run(out_dir: str, demo: int = 0, only: list[str] | None = None):
         "count": len(rows),
         "history": HISTORY,
         "liquid_min": LIQUID_MIN,
-        "market": {"all": pool_all, "liquid": pool_liq, "best_cap": int(round(market_best * 100))},
+        "market": {"all": pool_all, "liquid": pool_liq, "best_cap": int(round(market_best * 100)),
+                   "buy_all": pool_f_all, "buy_liquid": pool_f_liq},
         "config": {
             "ema_fast": cfg.ema_fast, "ema_slow": cfg.ema_slow, "ema_mid": cfg.ema_mid, "ema_long": cfg.ema_long,
             "vol_confirm": cfg.vol_confirm, "max_hold": cfg.max_hold, "recover_window": cfg.recover_window,
             "cost_per_side": cfg.cost_per_side, "near_cross_pct": cfg.near_cross_pct, "rr": cfg.rr_target,
+            "verdict_min_score": cfg.verdict_min_score,
             "caps": [core.cap_key(c) for c in cfg.stop_caps], "support_lookback": cfg.support_lookback,
         },
         "stocks": rows,
@@ -364,6 +370,14 @@ def report(summary, names):
             rec = f"{x['recovered']:.0%}" if x.get("recovered") is not None else "-"
             lines.append(f"| {cap}% | {x['n']} | {x['win']:.0%} | {x['avg']:+.2%} | {x['avg_loss']:+.1%} | {x['stopped']:.0%} | {rec} |")
     lines.append(f"\nเพดานที่ดีที่สุดของทั้งตลาด: {summary['market']['best_cap']}%")
+    lines += ["", "### เฉพาะคำตัดสิน \"ซื้อ\" (สัญญาณ + แนวโน้มดี + คะแนนผ่าน)", "",
+              "| คัทไม่เกิน | เทรด | ชนะ | เฉลี่ย/ครั้ง | ขาดทุนเฉลี่ย | โดนคัท | คัทแล้วเด้ง |", "|---|---|---|---|---|---|---|"]
+    for cap, x in summary["market"]["buy_liquid"].items():
+        if x.get("n"):
+            rec = f"{x['recovered']:.0%}" if x.get("recovered") is not None else "-"
+            lines.append(f"| {cap}% | {x['n']} | {x['win']:.0%} | {x['avg']:+.2%} | {x['avg_loss']:+.1%} | {x['stopped']:.0%} | {rec} |")
+    ver = pd.Series([r["verdict"] for r in summary["stocks"]]).value_counts().to_dict()
+    lines.append(f"\nคำตัดสินวันนี้: {ver}")
     sig = pd.Series([r["signal"] for r in summary["stocks"]]).value_counts().to_dict()
     lines.append(f"\nสัญญาณวันนี้: {sig}")
     buys = [r for r in summary["stocks"] if r["signal"] == "buy" and r["val20"] >= LIQUID_MIN]
@@ -371,7 +385,7 @@ def report(summary, names):
     watch = {s[:-3] for s in read_list(os.path.join(ROOT, "watchlist.txt"))}
     for r in summary["stocks"]:
         if r["sym"] in watch:
-            lines.append(f"\n{r['sym']}: ปิด {r['close']} {TREND_LOG.get(r['trend'], r['trend'])} คะแนน {r['score']} "
+            lines.append(f"\n{r['sym']}: [{r['verdict']}] {r['why']} | ปิด {r['close']} {TREND_LOG.get(r['trend'], r['trend'])} คะแนน {r['score']} "
                          f"สัญญาณ {r['signal']} ราคาตัด {r['xp']} ({r['xp_pct']:+.1%}) แนวรับ {r['support']} "
                          f"คัท {r['stop']} ({r['stop_pct']:+.1%}, เพดาน {r['cap']}%) เป้า {r['target']} "
                          f"ย้อนหลัง {r['bt_n']} ครั้ง ชนะ {r['bt_win']} เฉลี่ย {r['bt_avg']}")

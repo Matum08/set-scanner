@@ -54,6 +54,19 @@
   .s-warn { background: var(--warn-bg); color: var(--warn); }
   .s-sell { background: var(--down); color: #1a0606; }
   .s-none { background: var(--gray-bg); color: var(--muted); }
+  .vp { font-size: 14px; padding: 3px 12px; letter-spacing: .3px; }
+  .v-buy { background: var(--up); color: #06140c; }
+  .v-wait { background: var(--near); color: #1d1703; }
+  .v-hold { background: var(--info-bg); color: var(--info); }
+  .v-prep_sell { background: var(--warn-bg); color: var(--warn); border: 1px solid rgba(240,160,48,.5); }
+  .v-sell { background: var(--down); color: #1a0606; }
+  .v-avoid { background: var(--gray-bg); color: var(--muted); }
+  .decide { border-left: 4px solid var(--line); }
+  .decide.d-buy { border-left-color: var(--up); } .decide.d-wait { border-left-color: var(--near); }
+  .decide.d-sell { border-left-color: var(--down); } .decide.d-prep_sell { border-left-color: var(--warn); }
+  .decide.d-hold { border-left-color: var(--info); }
+  .vbig { display: inline-block; font-size: 22px; font-weight: 700; padding: 4px 16px; border-radius: 10px; margin-bottom: 6px; }
+  .why { font-size: 15px; margin: 4px 0 10px; }
   .up { color: var(--up); } .down { color: var(--down); } .muted { color: var(--muted); } .dim { color: var(--dim); }
   .num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 
@@ -146,12 +159,14 @@
 const DATA = "data/";
 const TREND = { up: "ขาขึ้น", recovering: "เริ่มฟื้นตัว", sideways: "ไซด์เวย์", weakening: "เริ่มอ่อนตัว", down: "ขาลง" };
 const SIGNAL = { buy: "สัญญาณซื้อ", buy_weak: "ตัดขึ้น วอลุ่มอ่อน", near: "ใกล้ตัดขึ้น", hold: "EMA ยังขึ้น", warn: "ใกล้ตัดลง", sell: "ตัดลง ขาย", none: "ยังไม่มีสัญญาณ" };
+const VERDICT = { buy: "ซื้อ", wait: "รอซื้อ", hold: "ถือต่อ", prep_sell: "เตรียมขาย", sell: "ขาย", avoid: "ยังไม่ซื้อ" };
 const WHY = { stop: "หลุดจุดคัท", signal: "EMA ตัดลง", time: "ครบเวลาถือ" };
 const TABS = [
-  ["buy", "สัญญาณซื้อวันนี้", r => r.signal === "buy" || r.signal === "buy_weak"],
-  ["near", "ใกล้ตัดขึ้น", r => r.signal === "near"],
+  ["buy", "ซื้อ", r => r.verdict === "buy"],
+  ["wait", "รอซื้อ", r => r.verdict === "wait"],
+  ["sell", "ขาย / เตรียมขาย", r => r.verdict === "sell" || r.verdict === "prep_sell"],
+  ["hold", "ถือต่อ", r => r.verdict === "hold"],
   ["strong", "ขาขึ้นแข็งแรง", r => r.score >= 75],
-  ["exit", "ระวัง / ขาย", r => r.signal === "warn" || r.signal === "sell"],
   ["star", "★ ติดดาว", r => stars.has(r.sym)],
   ["all", "ทั้งหมด", r => true],
 ];
@@ -217,7 +232,7 @@ function card(r) {
       <span class="px"><span class="p">${px(r.close)}</span><span class="c ${chgC}">${pct(r.chg, 2)}</span></span>
     </div>
     <div class="row2">
-      <span class="pill s-${r.signal}">${SIGNAL[r.signal]}</span>
+      <span class="pill vp v-${r.verdict}">${VERDICT[r.verdict]}</span>
       <span class="pill t-${r.trend}">${TREND[r.trend]}</span>
       ${r.stale ? `<span class="stale">ข้อมูลล่าสุด ${thDate(r.date)}</span>` : ""}
       <span class="score">แนวโน้ม <span class="bar"><i style="width:${r.score}%;background:${scoreColor(r.score)}"></i></span><span class="num">${r.score}</span></span>
@@ -259,6 +274,17 @@ function marketTable(m) {
     <tbody>${rows}</tbody></table></div>`;
 }
 
+function verdictCompare(m) {
+  const best = String(m.best_cap);
+  const row = (label, x, strong) => !x || !x.n ? `<tr><td>${label}</td><td colspan="4" class="muted">ยังไม่มีข้อมูล</td></tr>` :
+    `<tr class="${strong ? "best" : ""}"><td>${label}</td><td class="num">${x.n.toLocaleString()}</td><td class="num">${pctPlain(x.win)}</td>
+     <td class="num ${cls(x.avg)}">${pct(x.avg, 2)}</td><td class="num">${pctPlain(x.stopped)}</td></tr>`;
+  const liq = marketPool(m)[0] === "liquid";
+  const all = (liq ? m.liquid : m.all)[best], buy = ((liq ? m.buy_liquid : m.buy_all) || {})[best];
+  return `<div class="scroll"><table><thead><tr><th>กลุ่ม (คัทไม่เกิน ${best}%)</th><th>เทรด</th><th>ชนะ</th><th>เฉลี่ย/ครั้ง</th><th>โดนคัท</th></tr></thead>
+    <tbody>${row("สัญญาณ EMA ทุกครั้ง", all, false)}${row("เฉพาะคำตัดสิน “ซื้อ”", buy, true)}</tbody></table></div>`;
+}
+
 function renderHome() {
   const c = SUM.config;
   $("#app").innerHTML = `
@@ -266,9 +292,13 @@ function renderHome() {
       <span class="meta">ข้อมูลปิดตลาด ${thDate(SUM.data_date)} · ${SUM.count.toLocaleString()} ตัว · อัปเดต ${esc(SUM.generated)}</span></header>
     ${SUM.demo ? `<div class="demo">⚠ ตอนนี้เป็นข้อมูลจำลอง ไม่ใช่ราคาจริง (ไว้ดูหน้าตาแอปเท่านั้น)</div>` : ""}
     <details class="panel" ${store.get("mktOpen", true) ? "open" : ""} id="mkt">
-      <summary><h2>ผลทดสอบย้อนหลังทั้งตลาด: ตั้งจุดคัทลึกแค่ไหนดี</h2></summary>
+      <summary><h2>ผลทดสอบย้อนหลังทั้งตลาด</h2></summary>
       <p class="sub" style="margin-top:8px">สัญญาณ EMA${c.ema_fast} ตัดขึ้น EMA${c.ema_slow} + วอลุ่มยืนยัน ของ${marketPool(SUM.market)[0] === "liquid" ? `หุ้นที่มีมูลค่าซื้อขาย ≥ ${mb(SUM.liquid_min)}/วัน` : "หุ้นทุกตัว"} ย้อนหลัง ${SUM.history.replace("y", " ปี")}
       · ซื้อราคาเปิดวันรุ่งขึ้น · คัทใต้แนวรับแต่ไม่ลึกเกินเพดาน · ขายเมื่อ EMA ตัดลงหรือครบ ${c.max_hold} วัน · หักค่าใช้จ่าย ${(c.cost_per_side * 100).toFixed(1)}% ต่อขา</p>
+      <h2 style="margin-top:6px">คำตัดสิน “ซื้อ” ได้ผลดีกว่าสัญญาณ EMA เฉยๆ ไหม</h2>
+      ${verdictCompare(SUM.market)}
+      <p class="note">คำตัดสิน “ซื้อ” = EMA ตัดขึ้นพร้อมวอลุ่ม + แนวโน้มใหญ่ขาขึ้นหรือเริ่มฟื้นตัว + คะแนนแนวโน้มอย่างน้อย ${c.verdict_min_score}</p>
+      <h2 style="margin-top:14px">ตั้งจุดคัทลึกแค่ไหนดี</h2>
       ${marketTable(SUM.market)}
       <p class="note">“คัทแล้วเด้ง” = ในเทรดที่โดนคัท มีกี่ % ที่ภายใน ${c.recover_window} วันราคาปิดกลับขึ้นไปเหนือราคาซื้อ ·
       ✓ = เพดานที่กำไรเฉลี่ยต่อครั้งดีที่สุด ระบบใช้ค่านี้กับหุ้นที่มีประวัติสัญญาณน้อยกว่า 5 ครั้ง (หุ้นที่มีประวัติพอ ระบบเลือกเพดานจากผลของหุ้นตัวนั้นเอง) ·
@@ -353,6 +383,23 @@ function planBox(s, r) {
   </div>`;
 }
 
+function decideBox(s, r) {
+  if (!s.verdict) return "";
+  const own = s.bt[String(s.best_cap)] || {};
+  const m = SUM.market, best = String(m.best_cap), liq = marketPool(m)[0] === "liquid";
+  const mb_ = ((liq ? m.buy_liquid : m.buy_all) || {})[best] || {};
+  const ownLine = own.n ? `ประวัติสัญญาณของ ${esc(r.sym)} เอง ${own.n} ครั้ง: ชนะ ${pctPlain(own.win)} · เฉลี่ย <span class="${cls(own.avg)}">${pct(own.avg)}</span>/ครั้ง${own.n < 5 ? " (ยังน้อย เชื่อถือได้ไม่มาก)" : ""}` : `${esc(r.sym)} ยังไม่เคยมีสัญญาณในช่วงทดสอบ`;
+  const mktLine = mb_.n ? `คำตัดสิน “ซื้อ” ทั้งตลาดย้อนหลัง ${mb_.n.toLocaleString()} ครั้ง: ชนะ ${pctPlain(mb_.win)} · เฉลี่ย <span class="${cls(mb_.avg)}">${pct(mb_.avg)}</span>/ครั้ง` : "";
+  const risk = ["buy", "wait"].includes(s.verdict) ? `<p class="note" style="margin-top:4px">ถ้าซื้อ: คัท <span class="num">${px(s.stop)}</span> (<span class="down">${pct(s.stop_pct)}</span>) · เป้าแรก <span class="num">${px(s.target)}</span> (<span class="up">${pct(s.target_pct)}</span>)</p>` : "";
+  return `<div class="panel decide d-${s.verdict}">
+    <div class="vbig v-${s.verdict}">${VERDICT[s.verdict]}</div>
+    <p class="why">${esc(s.verdict_why)}</p>
+    <ul class="checks">${(s.checks || []).map(c => `<li><span class="${c.ok ? "ok" : "no"}">${c.ok ? "✓" : "✗"} ${esc(c.label)}</span></li>`).join("")}</ul>
+    ${risk}
+    <p class="note">${ownLine}${mktLine ? "<br>" + mktLine : ""}</p>
+  </div>`;
+}
+
 function btTable(s) {
   const rows = SUM.config.caps.map(c => {
     const b = s.bt[c] || {};
@@ -394,6 +441,7 @@ async function renderDetail(sym) {
         <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap"><span class="pill s-${s.signal}">${SIGNAL[s.signal]}</span><span class="pill t-${s.trend}">${TREND[s.trend]}</span></div></div>
       <div><div class="p">${px(s.close)}</div><div class="c ${chgC}">${pct(s.chg, 2)}</div></div>
     </div>
+    ${decideBox(s, r)}
     <div id="chart"></div>
     <div class="legend">
       <span><i style="background:#f5c542"></i>EMA${SUM.config.ema_fast}</span><span><i style="background:#a78bfa"></i>EMA${SUM.config.ema_slow}</span>
