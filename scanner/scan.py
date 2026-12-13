@@ -350,7 +350,42 @@ def run(out_dir: str, demo: int = 0, only: list[str] | None = None):
     with open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as f:
         json.dump(clean(summary), f, ensure_ascii=False, separators=(",", ":"))
     log(f"เสร็จ: {len(rows)} ตัว ข้อมูลวันที่ {data_date} ใช้เวลา {time.time() - t0:.0f} วินาที")
+    report(summary, names)
     return summary
+
+
+def report(summary, names):
+    """สรุปผลลง log และหน้า Summary ของ GitHub Actions"""
+    lines = [f"## สแกนหุ้นไทย {summary['data_date']} ({summary['count']} ตัว)", "",
+             "| คัทไม่เกิน | เทรด | ชนะ | เฉลี่ย/ครั้ง | ขาดทุนเฉลี่ย | โดนคัท | คัทแล้วเด้ง |", "|---|---|---|---|---|---|---|"]
+    pool = summary["market"]["liquid"]
+    for cap, x in pool.items():
+        if x.get("n"):
+            rec = f"{x['recovered']:.0%}" if x.get("recovered") is not None else "-"
+            lines.append(f"| {cap}% | {x['n']} | {x['win']:.0%} | {x['avg']:+.2%} | {x['avg_loss']:+.1%} | {x['stopped']:.0%} | {rec} |")
+    lines.append(f"\nเพดานที่ดีที่สุดของทั้งตลาด: {summary['market']['best_cap']}%")
+    sig = pd.Series([r["signal"] for r in summary["stocks"]]).value_counts().to_dict()
+    lines.append(f"\nสัญญาณวันนี้: {sig}")
+    buys = [r for r in summary["stocks"] if r["signal"] == "buy" and r["val20"] >= LIQUID_MIN]
+    lines.append(f"\nสัญญาณซื้อ (สภาพคล่อง >= {LIQUID_MIN / 1e6:.0f} ล้าน): " + ", ".join(r["sym"] for r in buys[:40]))
+    watch = {s[:-3] for s in read_list(os.path.join(ROOT, "watchlist.txt"))}
+    for r in summary["stocks"]:
+        if r["sym"] in watch:
+            lines.append(f"\n{r['sym']}: ปิด {r['close']} {TREND_LOG.get(r['trend'], r['trend'])} คะแนน {r['score']} "
+                         f"สัญญาณ {r['signal']} ราคาตัด {r['xp']} ({r['xp_pct']:+.1%}) แนวรับ {r['support']} "
+                         f"คัท {r['stop']} ({r['stop_pct']:+.1%}, เพดาน {r['cap']}%) เป้า {r['target']} "
+                         f"ย้อนหลัง {r['bt_n']} ครั้ง ชนะ {r['bt_win']} เฉลี่ย {r['bt_avg']}")
+    odd = [r["sym"] for r in summary["stocks"] if not names.get(r["sym"] + ".BK")]
+    lines.append(f"\nไม่มีชื่อบริษัท {len(odd)} ตัว")
+    text = "\n".join(lines)
+    print(text, flush=True)
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text + "\n")
+
+
+TREND_LOG = core.TREND_TH
 
 
 if __name__ == "__main__":
