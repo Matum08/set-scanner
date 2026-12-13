@@ -1,0 +1,59 @@
+name: สแกนหุ้นรายวัน
+
+on:
+  schedule:
+    - cron: "40 10 * * 1-5"   # 17:40 น. เวลาไทย จันทร์–ศุกร์ (GitHub อาจเริ่มช้ากว่านี้ 5–30 นาที)
+  workflow_dispatch:           # กดรันเองได้ที่แท็บ Actions
+  push:                        # รันทันทีเมื่อมีการแก้โค้ด
+    branches: [main]
+    paths:
+      - "scanner/**"
+      - "site/**"
+      - ".github/workflows/**"
+      - "requirements.txt"
+      - "watchlist.txt"
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: ติดตั้งไลบรารี
+        run: pip install -r requirements.txt
+
+      - name: ดึงรายชื่อหุ้นที่เก็บไว้จากรอบก่อน (กันกรณีดึงรายชื่อใหม่ไม่ได้)
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: universe-${{ github.run_id }}
+          restore-keys: universe-
+
+      - name: สแกนหุ้นไทยทั้งตลาด
+        run: python scanner/scan.py --out site/data
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - name: อัปเดตหน้าเว็บ
+        id: deployment
+        uses: actions/deploy-pages@v4
