@@ -194,13 +194,16 @@ const cls = v => v > 0 ? "up" : v < 0 ? "down" : "muted";
 const mb = v => v == null ? "–" : v >= 1e9 ? (v / 1e9).toFixed(1) + " พันล้าน" : (v / 1e6).toFixed(v >= 1e8 ? 0 : 1) + " ล้าน";
 const scoreColor = s => s >= 75 ? "var(--up)" : s >= 50 ? "var(--teal)" : s >= 30 ? "var(--warn)" : "var(--down)";
 const thDateTime = s => s ? thDate(s.slice(0, 10)) + " " + s.slice(11, 16) : "–";
-// วันทำการล่าสุดที่ควรมีราคาปิดแล้ว (เวลาไทย): วันธรรมดาหลัง 18:30 = วันนี้ ไม่งั้นย้อนไปวันธรรมดาก่อนหน้า
+// วันหยุดพิเศษของตลาดที่ไม่ใช่เสาร์-อาทิตย์ (เพิ่มได้ที่นี่ รูปแบบ ปปปป-ดด-วว)
+const MARKET_HOLIDAYS = ["2026-12-16"];
+// วันทำการล่าสุดที่ควรมีราคาปิดแล้ว (เวลาไทย): วันทำการหลัง 18:30 = วันนี้ ไม่งั้นย้อนไปวันทำการก่อนหน้า
 function expectedDate(nowMs = Date.now()) {
   const now = new Date(nowMs + 7 * 3600e3);
   const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const wd = d.getUTCDay(), mins = now.getUTCHours() * 60 + now.getUTCMinutes();
-  if (!(wd >= 1 && wd <= 5 && mins >= 18 * 60 + 30)) {
-    do { d.setUTCDate(d.getUTCDate() - 1); } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+  const open = x => x.getUTCDay() !== 0 && x.getUTCDay() !== 6 && !MARKET_HOLIDAYS.includes(x.toISOString().slice(0, 10));
+  const mins = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (!(open(d) && mins >= 18 * 60 + 30)) {
+    do { d.setUTCDate(d.getUTCDate() - 1); } while (!open(d));
   }
   return d.toISOString().slice(0, 10);
 }
