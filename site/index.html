@@ -33,6 +33,7 @@
   header.top h1 { font-size: 20px; margin: 0; font-weight: 700; letter-spacing: .2px; }
   header.top .meta { color: var(--muted); font-size: 13px; }
   .demo { background: var(--warn-bg); color: var(--warn); border: 1px solid rgba(240,160,48,.4); padding: 8px 12px; border-radius: 10px; margin-bottom: 12px; font-weight: 600; font-size: 14px; }
+  .stalebar { background: var(--warn-bg); color: var(--warn); border: 1px solid rgba(240,160,48,.35); padding: 8px 12px; border-radius: 10px; margin-bottom: 12px; font-size: 13.5px; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; margin-bottom: 12px; }
   .panel h2 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
   .panel .sub { color: var(--muted); font-size: 13px; margin: -2px 0 10px; }
@@ -192,6 +193,17 @@ const pctPlain = (v, d = 0) => v == null ? "–" : (v * 100).toFixed(d) + "%";
 const cls = v => v > 0 ? "up" : v < 0 ? "down" : "muted";
 const mb = v => v == null ? "–" : v >= 1e9 ? (v / 1e9).toFixed(1) + " พันล้าน" : (v / 1e6).toFixed(v >= 1e8 ? 0 : 1) + " ล้าน";
 const scoreColor = s => s >= 75 ? "var(--up)" : s >= 50 ? "var(--teal)" : s >= 30 ? "var(--warn)" : "var(--down)";
+const thDateTime = s => s ? thDate(s.slice(0, 10)) + " " + s.slice(11, 16) : "–";
+// วันทำการล่าสุดที่ควรมีราคาปิดแล้ว (เวลาไทย): วันธรรมดาหลัง 18:30 = วันนี้ ไม่งั้นย้อนไปวันธรรมดาก่อนหน้า
+function expectedDate(nowMs = Date.now()) {
+  const now = new Date(nowMs + 7 * 3600e3);
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const wd = d.getUTCDay(), mins = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (!(wd >= 1 && wd <= 5 && mins >= 18 * 60 + 30)) {
+    do { d.setUTCDate(d.getUTCDate() - 1); } while (d.getUTCDay() === 0 || d.getUTCDay() === 6);
+  }
+  return d.toISOString().slice(0, 10);
+}
 const thDate = iso => { if (!iso) return "–"; const [y, m, d] = iso.split("-").map(Number); return `${d} ${["ม.ค.","ก.พ.","มี.ค.","เม.ย.","พ.ค.","มิ.ย.","ก.ค.","ส.ค.","ก.ย.","ต.ค.","พ.ย.","ธ.ค."][m - 1]} ${String(y + 543).slice(2)}`; };
 
 let SUM = null;
@@ -291,7 +303,8 @@ function renderHome() {
   const c = SUM.config;
   $("#app").innerHTML = `
     <header class="top"><h1>สแกนหุ้นไทย</h1>
-      <span class="meta">ข้อมูลปิดตลาด ${thDate(SUM.data_date)} · ${SUM.count.toLocaleString()} ตัว · อัปเดต ${esc(SUM.generated)}</span></header>
+      <span class="meta">ราคาปิด ${thDate(SUM.data_date)} · ${SUM.count.toLocaleString()} ตัว · ระบบรันล่าสุด ${thDateTime(SUM.generated)}</span></header>
+    ${!SUM.demo && SUM.data_date < expectedDate() ? `<div class="stalebar">ยังไม่มีราคาปิดของวันที่ ${thDate(expectedDate())} ในแอป (ตอนนี้เป็นราคาปิด ${thDate(SUM.data_date)}) ระบบจะลองดึงใหม่ในรอบถัดไป · ถ้าวันนั้นตลาดหยุด ไม่ต้องสนใจข้อความนี้</div>` : ""}
     ${SUM.demo ? `<div class="demo">⚠ ตอนนี้เป็นข้อมูลจำลอง ไม่ใช่ราคาจริง (ไว้ดูหน้าตาแอปเท่านั้น)</div>` : ""}
     <details class="panel" ${store.get("mktOpen", true) ? "open" : ""} id="mkt">
       <summary><h2>ผลทดสอบย้อนหลังทั้งตลาด</h2></summary>
