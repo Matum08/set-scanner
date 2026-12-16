@@ -328,7 +328,11 @@ function renderBody() {
   const q = ui.q.trim().toUpperCase();
   const counts = Object.fromEntries(TABS.map(([k, , f]) => [k, all.filter(f).length]));
   const tabFn = TABS.find(t => t[0] === ui.tab)[2];
-  const rows = sorted(q ? SUM.stocks.filter(r => r.sym.includes(q) || (r.name || "").toUpperCase().includes(q)) : all.filter(tabFn));
+  // ค้นหา: ชื่อย่อตรงตัวขึ้นก่อน ตามด้วยชื่อย่อที่ขึ้นต้นด้วยคำค้น ชื่อย่อที่มีคำค้น แล้วจึงเป็นชื่อบริษัท
+  const rank = r => r.sym === q ? 0 : r.sym.startsWith(q) ? 1 : r.sym.includes(q) ? 2 : 3;
+  const rows = q
+    ? sorted(SUM.stocks.filter(r => r.sym.includes(q) || (r.name || "").toUpperCase().includes(q))).sort((a, b) => rank(a) - rank(b))
+    : sorted(all.filter(tabFn));
   $("#tabs").innerHTML = TABS.map(([k, label]) => `<button class="tab ${k === ui.tab && !q ? "on" : ""}" data-tab="${k}">${label}<b>${counts[k]}</b></button>`).join("");
   $("#body").innerHTML = `
     <div class="count">${q ? `ค้นหา “${esc(q)}” ในหุ้นทั้งหมด: ` : ""}${rows.length.toLocaleString()} ตัว${ui.liq && !q ? ` · กรองมูลค่าซื้อขาย ${LIQ.find(l => l[0] == ui.liq)?.[1] || ""} (หุ้นติดดาวแสดงเสมอ)` : ""}</div>
