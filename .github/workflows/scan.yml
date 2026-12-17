@@ -17,6 +17,7 @@ on:
       - ".github/workflows/**"
       - "requirements.txt"
       - "watchlist.txt"
+      - "trigger.txt"          # ไฟล์ที่งานตั้งเวลา 18:00 น. แก้เพื่อสั่งรัน
 
 permissions:
   contents: read
