@@ -62,4 +62,11 @@ jobs:
           path: site
       - name: อัปเดตหน้าเว็บ
         id: deployment
+        continue-on-error: true      # ฝั่ง GitHub ล้มเป็นครั้งคราว จะลองใหม่ในขั้นถัดไป
+        uses: actions/deploy-pages@v4
+      - name: รอแล้วลองอัปเดตหน้าเว็บอีกครั้ง
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 90
+      - name: อัปเดตหน้าเว็บ (ครั้งที่ 2)
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@v4
