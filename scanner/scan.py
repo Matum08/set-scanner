@@ -29,10 +29,48 @@ BKK = timezone(timedelta(hours=7))
 CHART_BARS = 260          # จำนวนแท่งที่ส่งไปวาดกราฟในหน้าเว็บ (~1 ปี)
 LIQUID_MIN = 5e6          # มูลค่าซื้อขายเฉลี่ย 20 วัน >= 5 ล้านบาท ถือว่าสภาพคล่องพอ
 HISTORY = "5y"            # ข้อมูลย้อนหลังที่ใช้ทำ backtest
+CLOSE_FINAL_HOUR = 17     # หลัง 17:00 น. ถือว่าแท่งของวันนี้เป็นราคาปิดแล้ว (ตลาดปิด 16:30 น. + ATC)
 
 
 def log(*a):
     print(datetime.now(BKK).strftime("%H:%M:%S"), *a, flush=True)
+
+
+def set_output(key: str, val: str):
+    """ส่งค่าให้ขั้นถัดไปใน GitHub Actions (steps.<id>.outputs.<key>)"""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{key}={val}\n")
+
+
+def drop_unfinished_bar(prices: dict, now: datetime | None = None) -> dict:
+    """ถ้ารันตอนตลาดยังเปิด (ก่อน 17:00 น.) Yahoo จะให้แท่งของวันนี้ที่ยังไม่ใช่ราคาปิด จึงตัดแท่งนั้นทิ้ง"""
+    now = now or datetime.now(BKK)
+    if now.hour >= CLOSE_FINAL_HOUR:
+        return prices
+    today = now.strftime("%Y-%m-%d")
+    out = {}
+    for sym, df in prices.items():
+        df = df[df.index.strftime("%Y-%m-%d") != today]
+        if len(df):
+            out[sym] = df
+    return out
+
+
+def live_data_date() -> str | None:
+    """วันที่ราคาปิดที่อยู่บนหน้าเว็บตอนนี้ (None ถ้าอ่านไม่ได้ จะอัปเดตหน้าเว็บตามปกติ)"""
+    base = os.environ.get("SITE_URL", "").rstrip("/")
+    if not base:
+        return None
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{base}/data/summary.json?v={int(time.time())}", timeout=30) as r:
+            s = json.load(r)
+        return None if s.get("demo") else s.get("data_date")
+    except Exception as e:  # noqa: BLE001
+        log(f"อ่านวันที่ข้อมูลบนหน้าเว็บไม่ได้ ({e}) จะอัปเดตหน้าเว็บตามปกติ")
+        return None
 
 
 # ======================================================================================
@@ -271,6 +309,10 @@ def run(out_dir: str, demo: int = 0, only: list[str] | None = None):
             raise SystemExit("ไม่ได้รายชื่อหุ้นเลย: ตรวจการเชื่อมต่อหรือใส่รายชื่อใน tickers.txt")
         log(f"เริ่มดึงราคา {len(names)} ตัว")
         prices = download_prices(sorted(names))
+        n_before = sum(len(df) for df in prices.values())
+        prices = drop_unfinished_bar(prices)
+        if sum(len(df) for df in prices.values()) < n_before:
+            log("รันตอนตลาดยังไม่ปิด: ตัดแท่งราคาระหว่างวันของวันนี้ทิ้ง ใช้ราคาปิดล่าสุดแทน")
 
     results = {}
     for sym, df in prices.items():
@@ -357,6 +399,15 @@ def run(out_dir: str, demo: int = 0, only: list[str] | None = None):
         json.dump(clean(summary), f, ensure_ascii=False, separators=(",", ":"))
     log(f"เสร็จ: {len(rows)} ตัว ข้อมูลวันที่ {data_date} ใช้เวลา {time.time() - t0:.0f} วินาที")
     report(summary, names)
+
+    # รอบดึกบางครั้ง Yahoo ส่งข้อมูลที่ขาดวันล่าสุดมา ห้ามเอาข้อมูลเก่าไปทับของใหม่บนหน้าเว็บ
+    publish = "true"
+    if not demo and not only:
+        live = live_data_date()
+        if live and data_date < live:
+            log(f"ไม่อัปเดตหน้าเว็บ: ข้อมูลรอบนี้ ({data_date}) เก่ากว่าที่อยู่บนเว็บ ({live})")
+            publish = "false"
+    set_output("publish", publish)
     return summary
 
 

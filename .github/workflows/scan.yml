@@ -53,15 +53,23 @@ jobs:
           key: universe-${{ github.run_id }}
           restore-keys: universe-
 
+      - uses: actions/configure-pages@v5
+        id: pages
+
       - name: สแกนหุ้นไทยทั้งตลาด
+        id: scan
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}   # ไว้เช็คว่าข้อมูลรอบนี้ไม่เก่ากว่าที่อยู่บนเว็บ
         run: python scanner/scan.py --out site/data
 
-      - uses: actions/configure-pages@v5
+      # ข้ามการอัปเดตหน้าเว็บ ถ้าข้อมูลรอบนี้เก่ากว่าที่อยู่บนเว็บ (scan.py ส่ง publish=false มา)
       - uses: actions/upload-pages-artifact@v3
+        if: steps.scan.outputs.publish != 'false'
         with:
           path: site
       - name: อัปเดตหน้าเว็บ
         id: deployment
+        if: steps.scan.outputs.publish != 'false'
         continue-on-error: true      # ฝั่ง GitHub ล้มเป็นครั้งคราว จะลองใหม่ในขั้นถัดไป
         uses: actions/deploy-pages@v4
       - name: รอแล้วลองอัปเดตหน้าเว็บอีกครั้ง
